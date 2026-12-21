@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import axios from 'axios';
-import { generateMockHistory, HistoryItem, inMemoryHistory, getVentaByCasa, fetchWallbitRate, resetWallbitState } from './index';
+import { generateMockHistory, HistoryItem, inMemoryHistory, getVentaByCasa, getCompraByCasa, fetchWallbitRate, fetchWallbitRates, resetWallbitState } from './index';
 
 describe('generateMockHistory', () => {
     it('should generate an array of 25 history items', () => {
@@ -119,6 +119,22 @@ describe('getVentaByCasa', () => {
     });
 });
 
+describe('getCompraByCasa', () => {
+    it('should return the correct compra value when casa matches', () => {
+        const mockData = [
+            { casa: 'oficial', compra: 95, venta: 100 },
+            { casa: 'cripto', compra: 140, venta: 148 }
+        ];
+        expect(getCompraByCasa(mockData, 'oficial')).toBe(95);
+        expect(getCompraByCasa(mockData, 'cripto')).toBe(140);
+    });
+
+    it('should return 0 when compra is missing or data is invalid', () => {
+        expect(getCompraByCasa([{ casa: 'tarjeta', compra: null, venta: 160 }], 'tarjeta')).toBe(0);
+        expect(getCompraByCasa(null, 'oficial')).toBe(0);
+    });
+});
+
 describe('fetchWallbitRate', () => {
     const originalEnv = process.env.WALLBIT_API_KEY;
 
@@ -178,6 +194,46 @@ describe('fetchWallbitRate', () => {
         // While in cooldown, it shouldn't call axios again
         const nextResult = await fetchWallbitRate();
         expect(nextResult).toEqual({ rate: 1340.0, success: false });
+        expect(axiosSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('should fetch both ARS_TO_USD and USD_TO_ARS rates independently and share 429 cooldown', async () => {
+        const axiosSpy = vi.spyOn(axios, 'get')
+            .mockResolvedValueOnce({ data: { data: { rate: 1787.47 } } })
+            .mockResolvedValueOnce({ data: { data: { rate: 1727.16 } } });
+
+        const result = await fetchWallbitRates();
+        expect(result).toEqual({
+            buyUsdRate: 1787.47,
+            sellUsdRate: 1727.16,
+            success: true
+        });
+        expect(axiosSpy).toHaveBeenCalledTimes(2);
+        expect(axiosSpy.mock.calls[0][0]).toContain('source_currency=ARS&dest_currency=USD');
+        expect(axiosSpy.mock.calls[1][0]).toContain('source_currency=USD&dest_currency=ARS');
+
+        // Cached on subsequent call
+        const cached = await fetchWallbitRates();
+        expect(cached).toEqual(result);
+        expect(axiosSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('should skip second Wallbit request if first triggers 429 cooldown', async () => {
+        resetWallbitState(1780, 1720);
+        const rateLimitError = {
+            response: {
+                status: 429,
+                headers: { 'retry-after': '60' }
+            }
+        };
+        const axiosSpy = vi.spyOn(axios, 'get').mockRejectedValue(rateLimitError);
+
+        const result = await fetchWallbitRates();
+        expect(result).toEqual({
+            buyUsdRate: 1780,
+            sellUsdRate: 1720,
+            success: false
+        });
         expect(axiosSpy).toHaveBeenCalledTimes(1);
     });
 });

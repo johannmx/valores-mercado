@@ -4,11 +4,17 @@ import axios from 'axios';
 export interface MarketData {
   timestamp: string;
   usd_oficial: number;
+  usd_oficial_compra?: number;
   usd_blue: number;
+  usd_blue_compra?: number;
   usd_mep: number;
+  usd_mep_compra?: number;
   usd_ccl: number;
+  usd_ccl_compra?: number;
   usd_cripto: number;
+  usd_cripto_compra?: number;
   usd_tarjeta: number;
+  usd_tarjeta_compra?: number;
   ves_oficial: number;
   ves_paralelo: number;
   ves_eur_oficial: number;
@@ -27,6 +33,7 @@ export interface MarketData {
   brl_ar: number;
   btc_usd: number;
   usd_wallbit: number;
+  usd_wallbit_compra?: number;
   changes: {
     usd_oficial_percent: number;
     usd_blue_percent: number;
