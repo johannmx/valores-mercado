@@ -25,7 +25,7 @@ Conjunto de herramientas profesionales para el monitoreo de divisas y criptomone
 - **Brasil:** Real Brasileño (oficial).
 
 ### 🚀 Herramientas Inteligentes
-- **Conversor Multi-Divisa:** Cálculo bidireccional instantáneo entre USD, ARS, VES, UYU, CLP y BRL.
+- **Conversor Multi-Divisa (Compra / Venta):** Cálculo bidireccional instantáneo entre USD, ARS (Oficial, Crypto y Wallbit), VES (Paralelo, Oficial y Euros), UYU, CLP y BRL con selector de tasa de compra y venta.
 - **Refresh Inteligente:** Temporizador de actualización automática cada 5 minutos.
 - **Modo Oscuro/Claro:** Soporte nativo para temas según preferencia del usuario o sistema.
 

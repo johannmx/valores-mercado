@@ -127,43 +127,55 @@ const DOLAR_API_VES_EURO_OFFICIAL_URL = 'https://ve.dolarapi.com/v1/euros/oficia
 const DOLAR_API_VES_EURO_PARALELO_URL = 'https://ve.dolarapi.com/v1/euros/paralelo';
 const DOLAR_API_STATUS_URL = 'https://dolarapi.com/v1/estado';
 const BINANCE_API_URL = 'https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT';
-const WALLBIT_RATES_URL = 'https://api.wallbit.io/api/public/v1/rates?source_currency=ARS&dest_currency=USD';
+const WALLBIT_RATES_URLS = {
+    ARS_TO_USD: 'https://api.wallbit.io/api/public/v1/rates?source_currency=ARS&dest_currency=USD',
+    USD_TO_ARS: 'https://api.wallbit.io/api/public/v1/rates?source_currency=USD&dest_currency=ARS'
+} as const;
 
-interface WallbitState {
+export type WallbitDirection = keyof typeof WALLBIT_RATES_URLS;
+
+interface WallbitPairState {
     lastRate: number;
     lastFetched: number;
+}
+
+interface WallbitState {
+    pairs: Record<WallbitDirection, WallbitPairState>;
     cooldownUntil: number;
 }
 
 let wallbitState: WallbitState = {
-    lastRate: 0,
-    lastFetched: 0,
+    pairs: {
+        ARS_TO_USD: { lastRate: 0, lastFetched: 0 },
+        USD_TO_ARS: { lastRate: 0, lastFetched: 0 }
+    },
     cooldownUntil: 0
 };
 
 const WALLBIT_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const WALLBIT_DEFAULT_COOLDOWN_MS = 60 * 1000; // 1 minute on 429 if no retry-after header
 
-export const fetchWallbitRate = async (): Promise<{ rate: number; success: boolean }> => {
+export const fetchWallbitRate = async (direction: WallbitDirection = 'ARS_TO_USD'): Promise<{ rate: number; success: boolean }> => {
     const apiKey = process.env.WALLBIT_API_KEY;
     if (!apiKey) {
         return { rate: 0, success: false };
     }
 
     const now = Date.now();
+    const pairState = wallbitState.pairs[direction];
 
     // If we have a fresh cached rate, return it immediately without hitting API
-    if (wallbitState.lastRate > 0 && (now - wallbitState.lastFetched) < WALLBIT_CACHE_TTL_MS) {
-        return { rate: wallbitState.lastRate, success: true };
+    if (pairState.lastRate > 0 && (now - pairState.lastFetched) < WALLBIT_CACHE_TTL_MS) {
+        return { rate: pairState.lastRate, success: true };
     }
 
     // If currently in cooldown due to a previous 429 rate limit
     if (now < wallbitState.cooldownUntil) {
-        return { rate: wallbitState.lastRate, success: false };
+        return { rate: pairState.lastRate, success: false };
     }
 
     try {
-        const response = await axios.get(WALLBIT_RATES_URL, {
+        const response = await axios.get(WALLBIT_RATES_URLS[direction], {
             headers: {
                 'X-API-Key': apiKey,
                 'User-Agent': 'ValoresMercado/1.0 (+https://github.com/johannmx/valores-mercado)',
@@ -174,12 +186,12 @@ export const fetchWallbitRate = async (): Promise<{ rate: number; success: boole
 
         const rate = response.data?.data?.rate || 0;
         if (typeof rate === 'number' && rate > 0) {
-            wallbitState.lastRate = rate;
-            wallbitState.lastFetched = now;
+            pairState.lastRate = rate;
+            pairState.lastFetched = now;
             return { rate, success: true };
         }
 
-        return { rate: wallbitState.lastRate || 0, success: false };
+        return { rate: pairState.lastRate || 0, success: false };
     } catch (error: any) {
         const status = error?.response?.status;
         if (status === 429) {
@@ -197,20 +209,32 @@ export const fetchWallbitRate = async (): Promise<{ rate: number; success: boole
                 }
             }
             wallbitState.cooldownUntil = now + waitMs;
-            console.warn(`[Wallbit API] Rate limited (429). Cooldown activated for ${Math.round(waitMs / 1000)}s.`);
+            console.warn(`[Wallbit API] Rate limited (429) on ${direction}. Cooldown activated for ${Math.round(waitMs / 1000)}s.`);
         } else {
-            console.warn(`[Wallbit API] Fetch error: ${error?.message || 'Unknown error'}`);
+            console.warn(`[Wallbit API] Fetch error (${direction}): ${error?.message || 'Unknown error'}`);
         }
 
         // Return fallback last known rate if available
-        return { rate: wallbitState.lastRate || 0, success: false };
+        return { rate: pairState.lastRate || 0, success: false };
     }
 };
 
-export const resetWallbitState = (initialRate = 0) => {
+export const fetchWallbitRates = async (): Promise<{ buyUsdRate: number; sellUsdRate: number; success: boolean }> => {
+    const buyUsd = await fetchWallbitRate('ARS_TO_USD');
+    const sellUsd = await fetchWallbitRate('USD_TO_ARS');
+    return {
+        buyUsdRate: buyUsd.rate,
+        sellUsdRate: sellUsd.rate,
+        success: buyUsd.success || sellUsd.success
+    };
+};
+
+export const resetWallbitState = (initialRate = 0, initialSellRate = 0) => {
     wallbitState = {
-        lastRate: initialRate,
-        lastFetched: 0,
+        pairs: {
+            ARS_TO_USD: { lastRate: initialRate, lastFetched: 0 },
+            USD_TO_ARS: { lastRate: initialSellRate, lastFetched: 0 }
+        },
         cooldownUntil: 0
     };
 };
@@ -219,11 +243,17 @@ export const resetWallbitState = (initialRate = 0) => {
 interface MarketData {
     timestamp: string;
     usd_oficial: number;
+    usd_oficial_compra: number;
     usd_blue: number;
+    usd_blue_compra: number;
     usd_mep: number;
+    usd_mep_compra: number;
     usd_ccl: number;
+    usd_ccl_compra: number;
     usd_cripto: number;
+    usd_cripto_compra: number;
     usd_tarjeta: number;
+    usd_tarjeta_compra: number;
     ves_oficial: number;
     ves_paralelo: number;
     ves_eur_oficial: number;
@@ -242,6 +272,7 @@ interface MarketData {
     brl_ar: number;
     btc_usd: number;
     usd_wallbit: number;
+    usd_wallbit_compra: number;
     changes: {
         usd_oficial_percent: number;
         usd_blue_percent: number;
@@ -294,6 +325,11 @@ export interface HistoryItem {
 export const getVentaByCasa = (data: any, casa: string): number => {
     if (!Array.isArray(data)) return 0;
     return data.find((d: any) => d?.casa === casa)?.venta || 0;
+};
+
+export const getCompraByCasa = (data: any, casa: string): number => {
+    if (!Array.isArray(data)) return 0;
+    return data.find((d: any) => d?.casa === casa)?.compra || 0;
 };
 
 const calculateChange = (current: number, last: number): number => {
@@ -490,7 +526,7 @@ server.get('/api/rates', {
             axios.get(DOLAR_API_VES_EURO_OFFICIAL_URL).catch(e => ({ data: {} })),
             axios.get(DOLAR_API_VES_EURO_PARALELO_URL).catch(e => ({ data: {} })),
             axios.get(BINANCE_API_URL).then(r => { apiStatus.binance_api = true; return r; }).catch(e => { return {data: {price: "0"}}; }),
-            fetchWallbitRate().then(r => { if (r.success || (r.rate > 0 && process.env.WALLBIT_API_KEY)) apiStatus.wallbit_api = true; return r; }),
+            fetchWallbitRates().then(r => { if (r.success || ((r.buyUsdRate > 0 || r.sellUsdRate > 0) && process.env.WALLBIT_API_KEY)) apiStatus.wallbit_api = true; return r; }),
             axios.get(DOLAR_API_STATUS_URL).then(r => { apiStatus.api_health = r.data?.estado || 'error'; return r; }).catch(e => { apiStatus.api_health = 'error'; return {data: {estado: 'error'}}; })
         ];
 
@@ -511,7 +547,8 @@ server.get('/api/rates', {
         const vesEurOficialData = vesEurOficialRes.data;
         const vesEurParaleloData = vesEurParaleloRes.data;
         const btcData = btcRes.data;
-        const wallbitRate = wallbitRes.rate || 0;
+        const wallbitRate = wallbitRes.buyUsdRate || 0;
+        const wallbitCompraRate = wallbitRes.sellUsdRate || 0;
 
         apiStatus.dolar_api_latam = uyuRes.status === 200 && clpRes.status === 200 && brlRes.status === 200;
 
@@ -527,11 +564,17 @@ server.get('/api/rates', {
         const brlArChange = calculateChange(brlArData?.venta || 0, last24h?.brl_ar || brlArData?.compra || 0);
 
         const usd_oficial_venta = getVentaByCasa(arsData, 'oficial');
+        const usd_oficial_compra = getCompraByCasa(arsData, 'oficial');
         const usd_blue_venta = getVentaByCasa(arsData, 'blue');
+        const usd_blue_compra = getCompraByCasa(arsData, 'blue');
         const usd_mep_venta = getVentaByCasa(arsData, 'bolsa');
+        const usd_mep_compra = getCompraByCasa(arsData, 'bolsa');
         const usd_ccl_venta = getVentaByCasa(arsData, 'contadoconliqui');
+        const usd_ccl_compra = getCompraByCasa(arsData, 'contadoconliqui');
         const usd_cripto_venta = getVentaByCasa(arsData, 'cripto');
+        const usd_cripto_compra = getCompraByCasa(arsData, 'cripto');
         const usd_tarjeta_venta = getVentaByCasa(arsData, 'tarjeta');
+        const usd_tarjeta_compra = getCompraByCasa(arsData, 'tarjeta');
 
         const ves_oficial_venta = vesOficialData?.promedio || vesOficialData?.venta || 0;
         const ves_paralelo_venta = vesData?.promedio || vesData?.venta || 0;
@@ -543,11 +586,17 @@ server.get('/api/rates', {
         const marketData: MarketData = {
             timestamp: new Date().toISOString(),
             usd_oficial: usd_oficial_venta,
+            usd_oficial_compra,
             usd_blue: usd_blue_venta,
+            usd_blue_compra,
             usd_mep: usd_mep_venta,
+            usd_mep_compra,
             usd_ccl: usd_ccl_venta,
+            usd_ccl_compra,
             usd_cripto: usd_cripto_venta,
+            usd_cripto_compra,
             usd_tarjeta: usd_tarjeta_venta,
+            usd_tarjeta_compra,
             ves_oficial: ves_oficial_venta,
             ves_paralelo: ves_paralelo_venta,
             ves_compra: ves_oficial_venta,
@@ -566,6 +615,7 @@ server.get('/api/rates', {
             ves_eur_paralelo: vesEurParaleloData?.promedio || vesEurParaleloData?.venta || 0,
             btc_usd: btcData?.price ? parseFloat(btcData.price) : 0,
             usd_wallbit: usd_wallbit_venta,
+            usd_wallbit_compra: wallbitCompraRate,
             changes: {
                 usd_oficial_percent: calculateChange(usd_oficial_venta, last24h?.usd_oficial || 0),
                 usd_blue_percent: calculateChange(usd_blue_venta, last24h?.usd_blue || 0),

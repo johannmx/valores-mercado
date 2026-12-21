@@ -61,17 +61,28 @@ describe('App component', () => {
   const mockMarketData = {
     timestamp: new Date().toISOString(),
     usd_oficial: 100,
+    usd_oficial_compra: 95,
     usd_blue: 150,
+    usd_blue_compra: 145,
     usd_mep: 140,
     usd_ccl: 145,
     usd_cripto: 148,
+    usd_cripto_compra: 142,
     usd_tarjeta: 160,
+    usd_wallbit: 155,
+    usd_wallbit_compra: 149,
     ves_oficial: 35,
     ves_paralelo: 40,
+    ves_eur_oficial: 38,
+    ves_eur_paralelo: 44,
     uyu_venta: 40,
+    uyu_compra: 38,
     clp_venta: 900,
+    clp_compra: 880,
     brl_venta: 5,
+    brl_compra: 4.8,
     eur_venta: 110,
+    eur_compra: 105,
     changes: {
       usd_oficial_percent: 1,
       usd_blue_percent: -2,
@@ -173,6 +184,38 @@ describe('App component', () => {
 
     await waitFor(() => {
       expect(screen.getByText('ARS - Dólar Oficial')).toBeInTheDocument();
+    });
+  });
+
+  it('switches calculator rates between Compra and Venta modes', async () => {
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Sincronizando Mercados/i)).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Calculadora/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Conversor Rápido')).toBeInTheDocument();
+    });
+
+    // Default Compra mode uses buy-USD rates (usd_oficial=100, usd_wallbit=155)
+    expect(screen.getByText('100,00')).toBeInTheDocument();
+    expect(screen.getByText('155,00')).toBeInTheDocument();
+
+    // Venezuela Euro outputs are displayed alongside VES rates
+    expect(screen.getByText('Euro (Paralelo)')).toBeInTheDocument();
+    expect(screen.getByText('Euro (Oficial)')).toBeInTheDocument();
+    expect(screen.getByText('44,00')).toBeInTheDocument();
+    expect(screen.getByText('38,00')).toBeInTheDocument();
+
+    // Switch to Venta mode uses sell-USD rates (usd_oficial_compra=95, usd_wallbit_compra=149)
+    fireEvent.click(screen.getByRole('button', { name: 'Venta' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('95,00')).toBeInTheDocument();
+      expect(screen.getByText('149,00')).toBeInTheDocument();
     });
   });
 });
