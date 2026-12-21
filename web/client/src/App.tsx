@@ -196,6 +196,7 @@ const ResultCard = ({ title, items, icon: Icon, color }: ResultCardProps) => (
 
 const Converter = ({ data }: { data: MarketData | null }) => {
   const [amount, setAmount] = useState<number>(1);
+  const [mode, setMode] = useState<'compra' | 'venta'>('compra');
   const [from, setFrom] = useState<'USD' | 'ARS_BLUE' | 'ARS_OFFICIAL' | 'CRYPTO' | 'WALLBIT' | 'VES' | 'VES_OFFICIAL' | 'UYU' | 'CLP' | 'BRL' | 'EUR'>('USD');
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
 
@@ -213,25 +214,34 @@ const Converter = ({ data }: { data: MarketData | null }) => {
 
   if (!data) return null;
 
+  const isSellMode = mode === 'venta';
+
   const rates: Record<string, number> = {
     USD: 1,
-    ARS_BLUE: data.usd_blue,
-    ARS_OFFICIAL: data.usd_oficial,
-    CRYPTO: data.usd_cripto,
-    WALLBIT: data.usd_wallbit,
+    ARS_BLUE: isSellMode ? (data.usd_blue_compra || data.usd_blue) : data.usd_blue,
+    ARS_OFFICIAL: isSellMode ? (data.usd_oficial_compra || data.usd_oficial) : data.usd_oficial,
+    CRYPTO: isSellMode ? (data.usd_cripto_compra || data.usd_cripto) : data.usd_cripto,
+    WALLBIT: isSellMode ? (data.usd_wallbit_compra || data.usd_wallbit) : data.usd_wallbit,
     VES: data.ves_paralelo,
     VES_OFFICIAL: data.ves_oficial,
-    UYU: data.uyu_venta,
-    CLP: data.clp_venta,
-    BRL: data.brl_venta,
-    EUR: data.eur_venta
+    VES_EUR_PARALELO: data.ves_eur_paralelo,
+    VES_EUR_OFICIAL: data.ves_eur_oficial,
+    UYU: isSellMode ? (data.uyu_compra || data.uyu_venta) : data.uyu_venta,
+    CLP: isSellMode ? (data.clp_compra || data.clp_venta) : data.clp_venta,
+    BRL: isSellMode ? (data.brl_compra || data.brl_venta) : data.brl_venta,
+    EUR: isSellMode ? (data.eur_compra || data.eur_venta) : data.eur_venta
   };
 
-  const convert = (to: 'USD' | 'ARS_BLUE' | 'ARS_OFFICIAL' | 'CRYPTO' | 'WALLBIT' | 'VES' | 'VES_OFFICIAL' | 'UYU' | 'CLP' | 'BRL' | 'EUR') => {
-    const usdAmount = amount / rates[from];
-    const result = usdAmount * rates[to];
+  const convert = (to: 'USD' | 'ARS_BLUE' | 'ARS_OFFICIAL' | 'CRYPTO' | 'WALLBIT' | 'VES' | 'VES_OFFICIAL' | 'VES_EUR_PARALELO' | 'VES_EUR_OFICIAL' | 'UYU' | 'CLP' | 'BRL' | 'EUR') => {
+    const fromRate = rates[from];
+    const toRate = rates[to];
+    if (!fromRate || !toRate || fromRate <= 0 || toRate <= 0) {
+      return '---';
+    }
+    const usdAmount = amount / fromRate;
+    const result = usdAmount * toRate;
     
-    if (to === 'ARS_BLUE' || to === 'ARS_OFFICIAL' || to === 'CRYPTO' || to === 'WALLBIT' || to === 'VES' || to === 'VES_OFFICIAL') {
+    if (to === 'ARS_BLUE' || to === 'ARS_OFFICIAL' || to === 'CRYPTO' || to === 'WALLBIT' || to === 'VES' || to === 'VES_OFFICIAL' || to === 'VES_EUR_PARALELO' || to === 'VES_EUR_OFICIAL') {
       return result.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
     return result.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -242,9 +252,46 @@ const Converter = ({ data }: { data: MarketData | null }) => {
     <div className="space-y-8">
       {/* Input Header Card */}
       <div className="bg-white dark:bg-slate-800 p-8 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-700">
-        <div className="flex items-center gap-2 mb-6">
-          <ArrowRightLeft className="w-6 h-6 text-blue-600 dark:text-blue-400" />
-          <h2 className="text-xl font-black text-slate-800 dark:text-white uppercase tracking-tighter">Conversor Rápido</h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <div className="flex items-center gap-2">
+            <ArrowRightLeft className="w-6 h-6 text-blue-600 dark:text-blue-400" />
+            <h2 className="text-xl font-black text-slate-800 dark:text-white uppercase tracking-tighter">Conversor Rápido</h2>
+          </div>
+
+          <div className="inline-flex bg-slate-200/50 dark:bg-slate-900/50 p-1 rounded-full border border-slate-100 dark:border-slate-700 w-fit">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('compra');
+                if (window.umami) {
+                  window.umami.track('Calculadora - Modo', { modo: 'compra' });
+                }
+              }}
+              className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all duration-300 ${
+                mode === 'compra'
+                  ? 'bg-white dark:bg-slate-700 text-slate-800 dark:text-white shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              Compra
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('venta');
+                if (window.umami) {
+                  window.umami.track('Calculadora - Modo', { modo: 'venta' });
+                }
+              }}
+              className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all duration-300 ${
+                mode === 'venta'
+                  ? 'bg-white dark:bg-slate-700 text-slate-800 dark:text-white shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              Venta
+            </button>
+          </div>
         </div>
         
         <div className="bg-slate-50 dark:bg-slate-900/50 p-4 rounded-2xl border border-transparent dark:border-slate-700">
@@ -340,7 +387,9 @@ const Converter = ({ data }: { data: MarketData | null }) => {
           color={{bg: 'bg-amber-100 dark:bg-amber-900/30', text: 'text-amber-600 dark:text-amber-400'}}
           items={[
             ...(from !== 'VES' ? [{ label: 'VES (Paralelo)', value: convert('VES'), suffix: 'VES' }] : []),
-            ...(from !== 'VES_OFFICIAL' ? [{ label: 'VES (Oficial)', value: convert('VES_OFFICIAL'), suffix: 'VES' }] : [])
+            ...(from !== 'VES_OFFICIAL' ? [{ label: 'VES (Oficial)', value: convert('VES_OFFICIAL'), suffix: 'VES' }] : []),
+            { label: 'Euro (Paralelo)', value: convert('VES_EUR_PARALELO'), suffix: 'VES' },
+            { label: 'Euro (Oficial)', value: convert('VES_EUR_OFICIAL'), suffix: 'VES' }
           ]}
         />
 
