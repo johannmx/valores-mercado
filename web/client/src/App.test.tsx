@@ -218,4 +218,74 @@ describe('App component', () => {
       expect(screen.getByText('149,00')).toBeInTheDocument();
     });
   });
+
+  it('tracks Umami events for theme, manual refresh, chart modal, footer link, API error, and debounced calculator amount', async () => {
+    const trackMock = vi.fn();
+    window.umami = { track: trackMock };
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Sincronizando Mercados/i)).not.toBeInTheDocument();
+    });
+
+    // 1. Preferencia - Tema
+    fireEvent.click(screen.getByTitle('Oscuro'));
+    expect(trackMock).toHaveBeenCalledWith('Preferencia - Tema', { tema: 'dark' });
+
+    // 2. Sincronizacion - Manual
+    const refreshButton = document.querySelector('button svg.lucide-refresh-cw')?.closest('button');
+    expect(refreshButton).not.toBeNull();
+    fireEvent.click(refreshButton!);
+    expect(trackMock).toHaveBeenCalledWith('Sincronizacion - Manual', { tab: 'Argentina' });
+
+    // 3. Grafico - Historial 7d
+    const expandButtons = screen.getAllByTitle('Ver Historial');
+    fireEvent.click(expandButtons[0]);
+    expect(trackMock).toHaveBeenCalledWith('Grafico - Historial 7d', {
+      grafico: 'usd_oficial',
+      titulo: 'Tendencia AR (Oficial)',
+    });
+
+    // 4. Footer - GitHub attribute
+    const githubLink = document.querySelector('a[href="https://github.com/johannmx/valores-mercado"]');
+    expect(githubLink).toHaveAttribute('data-umami-event', 'Footer - GitHub');
+
+    // 5. Calculadora - Monto (debounced)
+    fireEvent.click(screen.getByRole('button', { name: /Calculadora/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Conversor Rápido')).toBeInTheDocument();
+    });
+
+    const amountInput = screen.getByPlaceholderText('0.00');
+    fireEvent.change(amountInput, { target: { value: '250' } });
+
+    await waitFor(
+      () => {
+        expect(trackMock).toHaveBeenCalledWith('Calculadora - Monto', {
+          moneda: 'USD',
+          modo: 'compra',
+        });
+      },
+      { timeout: 2500 }
+    );
+
+    delete window.umami;
+  });
+
+  it('tracks Umami API error event when fetching fails', async () => {
+    const trackMock = vi.fn();
+    window.umami = { track: trackMock };
+    mockedAxios.get.mockImplementation(() => Promise.reject(new Error('Network Error')));
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Error de conexión con el servidor.')).toBeInTheDocument();
+    });
+
+    expect(trackMock).toHaveBeenCalledWith('Error - API', { tab: 'Argentina' });
+
+    delete window.umami;
+  });
 });
