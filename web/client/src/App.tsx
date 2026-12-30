@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, memo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, memo } from 'react';
 import { 
   DollarSign, 
   TrendingUp, 
@@ -32,14 +32,12 @@ import {
   Legend
 } from 'recharts';
 import { isMarketOpen, formatNumber, downsampleData } from './utils/market';
+import { trackUmamiEvent } from './utils/analytics';
 import { useMarketData } from './hooks/useMarketData';
 import type { MarketData, HistoryItem, AppNotification } from './hooks/useMarketData';
 
 declare global {
   interface Window {
-    umami?: {
-      track: (eventName: string, eventData?: Record<string, string | number | boolean>) => void;
-    };
     _env_?: {
       VITE_API_URL?: string;
     };
@@ -199,6 +197,22 @@ const Converter = ({ data }: { data: MarketData | null }) => {
   const [mode, setMode] = useState<'compra' | 'venta'>('compra');
   const [from, setFrom] = useState<'USD' | 'ARS_BLUE' | 'ARS_OFFICIAL' | 'CRYPTO' | 'WALLBIT' | 'VES' | 'VES_OFFICIAL' | 'UYU' | 'CLP' | 'BRL' | 'EUR'>('USD');
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const amountTrackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fromRef = useRef(from);
+  const modeRef = useRef(mode);
+
+  useEffect(() => {
+    fromRef.current = from;
+    modeRef.current = mode;
+  }, [from, mode]);
+
+  useEffect(() => {
+    return () => {
+      if (amountTrackTimeoutRef.current) {
+        clearTimeout(amountTrackTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const OPTIONS = [
     { value: 'USD', label: 'USD - Dólar USA' },
@@ -263,9 +277,7 @@ const Converter = ({ data }: { data: MarketData | null }) => {
               type="button"
               onClick={() => {
                 setMode('compra');
-                if (window.umami) {
-                  window.umami.track('Calculadora - Modo', { modo: 'compra' });
-                }
+                trackUmamiEvent('Calculadora - Modo', { modo: 'compra' });
               }}
               className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all duration-300 ${
                 mode === 'compra'
@@ -279,9 +291,7 @@ const Converter = ({ data }: { data: MarketData | null }) => {
               type="button"
               onClick={() => {
                 setMode('venta');
-                if (window.umami) {
-                  window.umami.track('Calculadora - Modo', { modo: 'venta' });
-                }
+                trackUmamiEvent('Calculadora - Modo', { modo: 'venta' });
               }}
               className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all duration-300 ${
                 mode === 'venta'
@@ -303,11 +313,25 @@ const Converter = ({ data }: { data: MarketData | null }) => {
               onChange={(e) => {
                 const val = e.target.value;
                 if (val.length > 15) return; // Security: Prevent excessive input length (DoS mitigation)
+                let nextAmount = 0;
                 if (val === '') {
-                  setAmount(0);
+                  nextAmount = 0;
                 } else {
                   const noLeadingZeros = val.replace(/^0+(?=\d)/, '');
-                  setAmount(Number(noLeadingZeros));
+                  nextAmount = Number(noLeadingZeros);
+                }
+                setAmount(nextAmount);
+
+                if (amountTrackTimeoutRef.current) {
+                  clearTimeout(amountTrackTimeoutRef.current);
+                }
+                if (nextAmount > 0) {
+                  amountTrackTimeoutRef.current = setTimeout(() => {
+                    trackUmamiEvent('Calculadora - Monto', {
+                      moneda: fromRef.current,
+                      modo: modeRef.current,
+                    });
+                  }, 1500);
                 }
               }}
               className="flex-1 min-w-0 px-6 py-3 border-0 bg-white dark:bg-slate-800 rounded-2xl shadow-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all font-black text-2xl text-slate-800 dark:text-white"
@@ -336,9 +360,7 @@ const Converter = ({ data }: { data: MarketData | null }) => {
                         onClick={() => {
                           setFrom(option.value as typeof from);
                           setIsDropdownOpen(false);
-                          if (window.umami) {
-                            window.umami.track('Calculadora - Conversion', { moneda: option.value });
-                          }
+                          trackUmamiEvent('Calculadora - Conversion', { moneda: option.value });
                         }}
                         className={`px-6 py-3 cursor-pointer text-sm font-black transition-colors flex items-center justify-between group ${from === option.value ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700/50 hover:text-slate-900 dark:hover:text-white'}`}
                       >
@@ -636,6 +658,22 @@ function App() {
     () => (localStorage.getItem('theme') as 'light' | 'dark' | 'system') || 'system'
   );
   const [activeTab, setActiveTab] = useState<'Argentina' | 'Venezuela' | 'Calculadora' | 'Latam'>('Argentina');
+  const activeTabRef = useRef(activeTab);
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (error) {
+      trackUmamiEvent('Error - API', { tab: activeTabRef.current });
+    }
+  }, [error]);
+
+  const handleThemeChange = (nextTheme: 'light' | 'dark' | 'system') => {
+    setTheme(nextTheme);
+    trackUmamiEvent('Preferencia - Tema', { tema: nextTheme });
+  };
+
   const handleRefresh = async () => {
     await fetchData();
     setTargetTime(Date.now() + 300000);
@@ -643,7 +681,17 @@ function App() {
     setProgress(0);
   };
 
+  const handleManualRefresh = () => {
+    trackUmamiEvent('Sincronizacion - Manual', { tab: activeTab });
+    handleRefresh();
+  };
+
   const [modalChart, setModalChart] = useState<{ title: string; dataKey: string; color: { hex?: string; text: string; buyHex?: string; sellHex?: string }; icon: React.ElementType; singleLine?: boolean; } | null>(null);
+
+  const openChartModal = (chart: { title: string; dataKey: string; color: { hex?: string; text: string; buyHex?: string; sellHex?: string }; icon: React.ElementType; singleLine?: boolean; }) => {
+    setModalChart(chart);
+    trackUmamiEvent('Grafico - Historial 7d', { grafico: chart.dataKey, titulo: chart.title });
+  };
 
   
   
@@ -785,21 +833,21 @@ function App() {
             {/* Theme Toggle */}
             <div className="flex bg-white dark:bg-slate-800 rounded-full shadow-sm border border-slate-100 dark:border-slate-700 p-1">
               <button 
-                onClick={() => setTheme('light')}
+                onClick={() => handleThemeChange('light')}
                 className={`p-2 rounded-full transition-all ${theme === 'light' ? 'bg-blue-100 dark:bg-blue-900 text-blue-600 dark:text-blue-400' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'}`}
                 title="Claro"
               >
                 <Sun className="w-4 h-4" />
               </button>
               <button 
-                onClick={() => setTheme('system')}
+                onClick={() => handleThemeChange('system')}
                 className={`p-2 rounded-full transition-all ${theme === 'system' ? 'bg-blue-100 dark:bg-blue-900 text-blue-600 dark:text-blue-400' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'}`}
                 title="Sistema"
               >
                 <Monitor className="w-4 h-4" />
               </button>
               <button 
-                onClick={() => setTheme('dark')}
+                onClick={() => handleThemeChange('dark')}
                 className={`p-2 rounded-full transition-all ${theme === 'dark' ? 'bg-blue-100 dark:bg-blue-900 text-blue-600 dark:text-blue-400' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'}`}
                 title="Oscuro"
               >
@@ -818,7 +866,7 @@ function App() {
                   </span>
                 </div>
                 <button 
-                  onClick={handleRefresh}
+                  onClick={handleManualRefresh}
                   disabled={isRefreshing}
                   className={`p-2 rounded-full hover:bg-slate-50 dark:hover:bg-slate-700 transition-all ${isRefreshing ? 'animate-spin' : 'hover:rotate-180'}`}
                 >
@@ -932,7 +980,7 @@ function App() {
                         color={{hex: '#64748b', text: 'text-slate-600'}}
                         icon={TrendingUp}
                         singleLine={true}
-                        onExpand={() => setModalChart({ title: 'Tendencia AR (Oficial)', dataKey: 'usd_oficial', color: {hex: '#64748b', text: 'text-slate-600'}, icon: TrendingUp, singleLine: true })}
+                        onExpand={() => openChartModal({ title: 'Tendencia AR (Oficial)', dataKey: 'usd_oficial', color: {hex: '#64748b', text: 'text-slate-600'}, icon: TrendingUp, singleLine: true })}
                       />
                     </div>
                   </div>
@@ -958,7 +1006,7 @@ function App() {
                         color={{hex: '#9333ea', text: 'text-purple-600'}}
                         icon={Bitcoin}
                         singleLine={true}
-                        onExpand={() => setModalChart({ title: 'Tendencia AR (Cripto)', dataKey: 'usd_cripto', color: {hex: '#9333ea', text: 'text-purple-600'}, icon: Bitcoin, singleLine: true })}
+                        onExpand={() => openChartModal({ title: 'Tendencia AR (Cripto)', dataKey: 'usd_cripto', color: {hex: '#9333ea', text: 'text-purple-600'}, icon: Bitcoin, singleLine: true })}
                       />
                     </div>
                   </div>
@@ -1105,7 +1153,7 @@ function App() {
                         color={{hex: '#3b82f6', text: 'text-blue-500'}}
                         icon={ShieldCheck}
                         singleLine={true}
-                        onExpand={() => setModalChart({ title: 'Tendencia VE (Oficial)', dataKey: 'ves_oficial', color: {hex: '#3b82f6', text: 'text-blue-500'}, icon: ShieldCheck, singleLine: true })}
+                        onExpand={() => openChartModal({ title: 'Tendencia VE (Oficial)', dataKey: 'ves_oficial', color: {hex: '#3b82f6', text: 'text-blue-500'}, icon: ShieldCheck, singleLine: true })}
                       />
                     </div>
                   </div>
@@ -1129,7 +1177,7 @@ function App() {
                         color={{hex: '#eab308', text: 'text-yellow-500'}}
                         icon={TrendingUp}
                         singleLine={true}
-                        onExpand={() => setModalChart({ title: 'Tendencia VE (Paralelo)', dataKey: 'ves_paralelo', color: {hex: '#eab308', text: 'text-yellow-500'}, icon: TrendingUp, singleLine: true })}
+                        onExpand={() => openChartModal({ title: 'Tendencia VE (Paralelo)', dataKey: 'ves_paralelo', color: {hex: '#eab308', text: 'text-yellow-500'}, icon: TrendingUp, singleLine: true })}
                       />
                     </div>
                   </div>
@@ -1300,6 +1348,7 @@ function App() {
                     href="https://github.com/johannmx/valores-mercado" 
                     target="_blank" 
                     rel="noopener noreferrer"
+                    data-umami-event="Footer - GitHub"
                     className="p-2.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-xl hover:scale-110 active:scale-95 transition-all shadow-lg shadow-slate-200 dark:shadow-none"
                   >
                     <Github className="w-5 h-5" />
