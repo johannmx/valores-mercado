@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
+import { captureUmamiException } from '../utils/analytics';
 
 export interface MarketData {
   timestamp: string;
@@ -191,6 +192,7 @@ export const useMarketData = () => {
       setError(null);
     } catch (err) {
       if (!axios.isCancel(err)) {
+        captureUmamiException(err, { feature: 'market-data' });
         setError('Error de conexión con el servidor.');
       }
     } finally {
