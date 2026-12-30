@@ -273,10 +273,12 @@ describe('App component', () => {
     delete window.umami;
   });
 
-  it('tracks Umami API error event when fetching fails', async () => {
+  it('tracks Umami API error event and captures exception when fetching fails', async () => {
     const trackMock = vi.fn();
-    window.umami = { track: trackMock };
-    mockedAxios.get.mockImplementation(() => Promise.reject(new Error('Network Error')));
+    const captureExceptionMock = vi.fn();
+    window.umami = { track: trackMock, captureException: captureExceptionMock };
+    const apiError = new Error('Network Error');
+    mockedAxios.get.mockImplementation(() => Promise.reject(apiError));
 
     render(<App />);
 
@@ -285,6 +287,9 @@ describe('App component', () => {
     });
 
     expect(trackMock).toHaveBeenCalledWith('Error - API', { tab: 'Argentina' });
+    expect(captureExceptionMock).toHaveBeenCalledWith(apiError, {
+      tags: { feature: 'market-data' },
+    });
 
     delete window.umami;
   });
